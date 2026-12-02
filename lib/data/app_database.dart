@@ -2,7 +2,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 class AppDatabase {
-  static const int schemaVersion = 3;
+  static const int schemaVersion = 4;
 
   static Future<Database> open({
     String? filePath,
@@ -37,6 +37,42 @@ class AppDatabase {
     if (oldVersion < 3) {
       await db.execute('ALTER TABLE stool_records ADD COLUMN image_path TEXT');
       await _createCareTables(db);
+    }
+    if (oldVersion < 4) {
+      // v2 升级时 <3 分支已用当前建表语句创建了带新列的表，这里需幂等处理。
+      await _addColumnIfMissing(
+        db,
+        'vaccine_records',
+        'category',
+        "TEXT NOT NULL DEFAULT 'free'",
+      );
+      await _addColumnIfMissing(
+        db,
+        'vaccine_records',
+        'price',
+        'REAL NOT NULL DEFAULT 0',
+      );
+      await _addColumnIfMissing(
+        db,
+        'vaccine_records',
+        'manufacturer',
+        "TEXT NOT NULL DEFAULT ''",
+      );
+    }
+  }
+
+  static Future<void> _addColumnIfMissing(
+    Database db,
+    String table,
+    String column,
+    String definition,
+  ) async {
+    final columns = await db.rawQuery('PRAGMA table_info($table)');
+    final exists = columns.any((row) => row['name'] == column);
+    if (!exists) {
+      await db.execute(
+        'ALTER TABLE $table ADD COLUMN $column $definition',
+      );
     }
   }
 
@@ -177,6 +213,9 @@ class AppDatabase {
         baby_id TEXT NOT NULL,
         name TEXT NOT NULL,
         dose INTEGER NOT NULL DEFAULT 1,
+        category TEXT NOT NULL DEFAULT 'free',
+        price REAL NOT NULL DEFAULT 0,
+        manufacturer TEXT NOT NULL DEFAULT '',
         scheduled_at INTEGER NOT NULL,
         status TEXT NOT NULL DEFAULT 'pending',
         administered_at INTEGER,

@@ -57,6 +57,10 @@ class AppState extends ChangeNotifier {
   static const _currentBabyKey = 'current_baby_id';
   static const _reminderEnabledKey = 'feed_reminder_enabled';
   static const _statusEnabledKey = 'feed_status_enabled';
+  static const _advanceMinutesKey = 'feed_remind_advance_minutes';
+
+  /// 提前提醒的可选分钟数。
+  static const List<int> feedRemindAdvanceOptions = [0, 5, 10, 15, 20, 30];
 
   List<Baby> babies = const [];
   Baby? currentBaby;
@@ -75,6 +79,9 @@ class AppState extends ChangeNotifier {
 
   /// 是否在预估的下次喂奶时间发送闹钟通知。
   bool feedReminderEnabled = true;
+
+  /// 提前多少分钟响铃，0 表示到点提醒。
+  int feedRemindAdvanceMinutes = 20;
 
   /// 是否在状态栏/锁屏常驻展示喝奶状态。
   bool feedStatusEnabled = true;
@@ -105,14 +112,21 @@ class AppState extends ChangeNotifier {
     }
     feedReminderEnabled = (await settingsRepo.get(_reminderEnabledKey)) != '0';
     feedStatusEnabled = (await settingsRepo.get(_statusEnabledKey)) != '0';
+    final savedAdvance = int.tryParse(
+      await settingsRepo.get(_advanceMinutesKey) ?? '',
+    );
+    feedRemindAdvanceMinutes =
+        savedAdvance != null &&
+            feedRemindAdvanceOptions.contains(savedAdvance)
+        ? savedAdvance
+        : 20;
     await refresh();
     await _syncFeedSystem();
     initialized = true;
     notifyListeners();
   }
 
-  Future<void> setFeedReminderEnabled(bool value) async {
-    feedReminderEnabled = value;
+  Future<void> setFeedReminderEnabled(bool value) async {    feedReminderEnabled = value;
     await settingsRepo.set(_reminderEnabledKey, value ? '1' : '0');
     if (value) await FeedNotifications.requestPermissions();
     await _syncFeedSystem();
@@ -123,6 +137,15 @@ class AppState extends ChangeNotifier {
     feedStatusEnabled = value;
     await settingsRepo.set(_statusEnabledKey, value ? '1' : '0');
     if (value) await FeedNotifications.requestPermissions();
+    await _syncFeedSystem();
+    notifyListeners();
+  }
+
+  /// 设置提前提醒的分钟数，0 表示到点提醒。
+  Future<void> setFeedRemindAdvanceMinutes(int minutes) async {
+    if (minutes < 0 || minutes > 60) return;
+    feedRemindAdvanceMinutes = minutes;
+    await settingsRepo.set(_advanceMinutesKey, '$minutes');
     await _syncFeedSystem();
     notifyListeners();
   }
@@ -151,13 +174,17 @@ class AppState extends ChangeNotifier {
     }
 
     await FeedNotifications.cancelAll();
+    final advanceMs = feedRemindAdvanceMinutes * 60 * 1000;
+    final triggerAt = nextReminderMs == null
+        ? null
+        : nextReminderMs! - advanceMs;
     if (feedReminderEnabled &&
         latest != null &&
-        nextReminderMs != null &&
-        nextReminderMs! > now) {
+        triggerAt != null &&
+        triggerAt > now) {
       await FeedNotifications.schedule(
         id: _notificationId(latest.id),
-        atMs: nextReminderMs!,
+        atMs: triggerAt,
         body: '上次 ${formatClock(lastFeedingMs!)} 喝奶，该喂奶了',
       );
     }
@@ -390,6 +417,8 @@ class AppState extends ChangeNotifier {
     required int leftMinutes,
     required int rightMinutes,
     String? note,
+    bool remindEnabled = true,
+    int? remindAt,
   }) async {
     final baby = currentBaby;
     if (baby == null) return;
@@ -403,7 +432,13 @@ class AppState extends ChangeNotifier {
     final endedAt = startedAt + (leftMinutes + rightMinutes) * 60 * 1000;
     await recordRepo.setFeedingRemindAt(
       feedingId,
-      endedAt + kDefaultDirectRemindMinutes * 60 * 1000,
+      !remindEnabled
+          ? null
+          : (remindAt ??
+                endedAt +
+                    estimateDirectRemindMinutes(leftMinutes + rightMinutes) *
+                        60 *
+                        1000),
     );
     await refresh();
     await _syncFeedSystem();
@@ -457,14 +492,25 @@ class AppState extends ChangeNotifier {
     await refresh();
   }
 
-  Future<void> finishDirectFeeding() async {
+  Future<void> finishDirectFeeding({
+    bool remindEnabled = true,
+    int? remindAt,
+  }) async {
     final baby = currentBaby;
     if (baby == null) return;
     final now = DateTime.now().millisecondsSinceEpoch;
+    // 结束前累计本次亲喂的有效时长，用于估算下次提醒。
+    final totalMinutes =
+        (activeSideSeconds(BreastSide.left) +
+            activeSideSeconds(BreastSide.right)) ~/
+        60;
     final feedingId = await recordRepo.finishDirectFeeding(baby.id, now);
     await recordRepo.setFeedingRemindAt(
       feedingId,
-      now + kDefaultDirectRemindMinutes * 60 * 1000,
+      !remindEnabled
+          ? null
+          : (remindAt ??
+                now + estimateDirectRemindMinutes(totalMinutes) * 60 * 1000),
     );
     await refresh();
     await _syncFeedSystem();
@@ -742,6 +788,9 @@ class AppState extends ChangeNotifier {
     required String name,
     required int scheduledAt,
     int dose = 1,
+    VaccineCategory category = VaccineCategory.free,
+    double price = 0,
+    String manufacturer = '',
     String? note,
   }) async {
     final baby = currentBaby;
@@ -753,6 +802,9 @@ class AppState extends ChangeNotifier {
         babyId: baby.id,
         name: name.trim(),
         dose: dose,
+        category: category,
+        price: price,
+        manufacturer: manufacturer.trim(),
         scheduledAt: scheduledAt,
         note: note,
         createdAt: now,
@@ -762,11 +814,14 @@ class AppState extends ChangeNotifier {
     await refresh();
   }
 
-  /// 修改疫苗名称、剂次与计划日期，接种 / 跳过状态保持不变。
+  /// 修改疫苗名称、剂次、类别、价格、厂家与计划日期，接种 / 跳过状态保持不变。
   Future<void> updateVaccine({
     required String id,
     String? name,
     int? dose,
+    VaccineCategory? category,
+    double? price,
+    String? manufacturer,
     int? scheduledAt,
     String? note,
   }) async {
@@ -776,6 +831,9 @@ class AppState extends ChangeNotifier {
       existing.copyWith(
         name: name,
         dose: dose,
+        category: category,
+        price: price,
+        manufacturer: manufacturer?.trim(),
         scheduledAt: scheduledAt,
         note: note,
       ),
@@ -799,6 +857,9 @@ class AppState extends ChangeNotifier {
         babyId: existing.babyId,
         name: existing.name,
         dose: existing.dose,
+        category: existing.category,
+        price: existing.price,
+        manufacturer: existing.manufacturer,
         scheduledAt: existing.scheduledAt,
         status: CareTaskStatus.done,
         administeredAt: administeredAt ?? now,
@@ -866,6 +927,7 @@ class AppState extends ChangeNotifier {
           babyId: baby.id,
           name: draft.name,
           dose: draft.dose,
+          category: draft.category,
           scheduledAt: draft.scheduledAt,
           createdAt: now,
           updatedAt: now,

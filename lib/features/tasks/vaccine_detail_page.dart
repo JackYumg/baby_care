@@ -2,22 +2,25 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../domain/care_schedule.dart';
 import '../../domain/models.dart';
 import '../../domain/time_rules.dart';
 import '../../platform/care_reminders.dart';
 import '../../state/app_state.dart';
 import '../../widgets/common.dart';
 
-/// 疫苗待办详情：改期、记录接种情况、跳过与删除。
+/// 疫苗待办详情：新建、改期、记录接种情况、跳过与删除。
 class VaccineDetailPage extends StatefulWidget {
   const VaccineDetailPage({
     super.key,
     required this.state,
-    required this.record,
+    this.record,
   });
 
   final AppState state;
-  final VaccineRecord record;
+
+  /// 为空表示新建一条疫苗待办。
+  final VaccineRecord? record;
 
   @override
   State<VaccineDetailPage> createState() => _VaccineDetailPageState();
@@ -26,32 +29,57 @@ class VaccineDetailPage extends StatefulWidget {
 class _VaccineDetailPageState extends State<VaccineDetailPage> {
   late final TextEditingController _note;
   late final TextEditingController _temperature;
+  late final TextEditingController _name;
+  late final TextEditingController _price;
+  late final TextEditingController _manufacturer;
   late int _scheduledAt;
   late int _administeredAt;
+  late int _dose;
   late bool _fever;
+  late VaccineCategory _category;
   bool _saving = false;
 
-  VaccineRecord get _record => widget.record;
+  bool get _isNew => widget.record == null;
 
-  bool get _isDone => _record.status == CareTaskStatus.done;
+  VaccineRecord? get _record => widget.record;
+
+  bool get _isDone => _record?.status == CareTaskStatus.done;
+
+  static String _priceText(double value) {
+    if (value <= 0) return '';
+    return value == value.roundToDouble()
+        ? value.toStringAsFixed(0)
+        : value.toStringAsFixed(2);
+  }
 
   @override
   void initState() {
     super.initState();
-    _scheduledAt = _record.scheduledAt;
+    final record = widget.record;
+    _name = TextEditingController(text: record?.name ?? '');
+    _dose = record?.dose ?? 1;
+    _category = record?.category ?? VaccineCategory.paid;
+    _price = TextEditingController(text: _priceText(record?.price ?? 0));
+    _manufacturer = TextEditingController(text: record?.manufacturer ?? '');
+    _scheduledAt =
+        record?.scheduledAt ??
+        combineStatDateTime(todayStatDate(), 9, 0);
     _administeredAt =
-        _record.administeredAt ?? DateTime.now().millisecondsSinceEpoch;
-    _fever = _record.fever;
+        record?.administeredAt ?? DateTime.now().millisecondsSinceEpoch;
+    _fever = record?.fever ?? false;
     _temperature = TextEditingController(
-      text: _record.temperature == null
+      text: record?.temperature == null
           ? ''
-          : _record.temperature!.toStringAsFixed(1),
+          : record!.temperature!.toStringAsFixed(1),
     );
-    _note = TextEditingController(text: _record.note ?? '');
+    _note = TextEditingController(text: record?.note ?? '');
   }
 
   @override
   void dispose() {
+    _name.dispose();
+    _price.dispose();
+    _manufacturer.dispose();
     _temperature.dispose();
     _note.dispose();
     super.dispose();
@@ -66,6 +94,16 @@ class _VaccineDetailPageState extends State<VaccineDetailPage> {
     final value = double.tryParse(text);
     if (value == null || value < 37.0 || value > 42.0) {
       throw const FormatException('体温需在 37.0～42.0℃ 之间');
+    }
+    return value;
+  }
+
+  double _validatedPrice() {
+    final text = _price.text.trim();
+    if (text.isEmpty) return 0;
+    final value = double.tryParse(text);
+    if (value == null || value < 0 || value > 100000) {
+      throw const FormatException('价格需在 0～100000 元之间');
     }
     return value;
   }
@@ -105,6 +143,18 @@ class _VaccineDetailPageState extends State<VaccineDetailPage> {
   }
 
   Future<void> _save() async {
+    final name = _name.text.trim();
+    if (name.isEmpty) {
+      showSuccessSnack(context, '请填写疫苗名称');
+      return;
+    }
+    final double price;
+    try {
+      price = _validatedPrice();
+    } on FormatException catch (error) {
+      showSuccessSnack(context, error.message);
+      return;
+    }
     final double? temperature;
     try {
       temperature = _validatedTemperature();
@@ -114,14 +164,37 @@ class _VaccineDetailPageState extends State<VaccineDetailPage> {
     }
     setState(() => _saving = true);
     try {
+      final manufacturer = _manufacturer.text.trim();
+      if (_isNew) {
+        await widget.state.addVaccine(
+          name: name,
+          dose: _dose,
+          scheduledAt: _scheduledAt,
+          category: _category,
+          price: price,
+          manufacturer: manufacturer,
+          note: _noteText.isEmpty ? null : _noteText,
+        );
+        await syncCareReminders(widget.state);
+        if (!mounted) return;
+        showSuccessSnack(context, '已添加疫苗待办');
+        Navigator.of(context).pop();
+        return;
+      }
+      final record = _record!;
       await widget.state.updateVaccine(
-        id: _record.id,
+        id: record.id,
+        name: name,
+        dose: _dose,
+        category: _category,
+        price: price,
+        manufacturer: manufacturer,
         scheduledAt: _scheduledAt,
         note: _noteText,
       );
       if (_isDone) {
         await widget.state.markVaccineDone(
-          id: _record.id,
+          id: record.id,
           administeredAt: _administeredAt,
           fever: _fever,
           temperature: temperature,
@@ -150,7 +223,7 @@ class _VaccineDetailPageState extends State<VaccineDetailPage> {
     setState(() => _saving = true);
     try {
       await widget.state.markVaccineDone(
-        id: _record.id,
+        id: _record!.id,
         administeredAt: _administeredAt,
         fever: _fever,
         temperature: temperature,
@@ -173,15 +246,15 @@ class _VaccineDetailPageState extends State<VaccineDetailPage> {
     final trimmed = reason.trim();
     try {
       if (trimmed.isNotEmpty) {
-        final existing = _record.note?.trim() ?? '';
+        final existing = _record!.note?.trim() ?? '';
         await widget.state.updateVaccine(
-          id: _record.id,
+          id: _record!.id,
           note: existing.isEmpty
               ? '跳过原因：$trimmed'
               : '$existing\n跳过原因：$trimmed',
         );
       }
-      await widget.state.skipVaccine(_record.id);
+      await widget.state.skipVaccine(_record!.id);
       await syncCareReminders(widget.state);
       if (!mounted) return;
       showSuccessSnack(context, '已跳过这次接种');
@@ -232,7 +305,7 @@ class _VaccineDetailPageState extends State<VaccineDetailPage> {
     );
     if (!ok) return;
     try {
-      await widget.state.deleteVaccine(_record.id);
+      await widget.state.deleteVaccine(_record!.id);
       await syncCareReminders(widget.state);
       if (!mounted) return;
       showSuccessSnack(context, '已删除');
@@ -244,21 +317,22 @@ class _VaccineDetailPageState extends State<VaccineDetailPage> {
 
   @override
   Widget build(BuildContext context) {
-    final administeredAt = _record.administeredAt;
+    final record = _record;
+    final administeredAt = record?.administeredAt;
     return Scaffold(
-      appBar: AppBar(title: const Text('接种详情')),
+      appBar: AppBar(title: Text(_isNew ? '新增疫苗' : '接种详情')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
         children: [
-          if (_isDone && administeredAt != null)
+          if (!_isNew && _isDone && administeredAt != null)
             _StatusBanner(
               icon: Icons.check_circle_rounded,
               color: AppColors.green,
               text:
                   '已接种 · ${formatMonthDay(statDateFromMs(administeredAt))}'
-                  '${_record.fever ? ' · 发烧 ${_temperatureLabel(_record.temperature)}' : ' · 未发烧'}',
+                  '${record!.fever ? ' · 发烧 ${_temperatureLabel(record.temperature)}' : ' · 未发烧'}',
             ),
-          if (_record.status == CareTaskStatus.skipped)
+          if (!_isNew && record!.status == CareTaskStatus.skipped)
             const _StatusBanner(
               icon: Icons.remove_circle_outline_rounded,
               color: AppColors.subtle,
@@ -268,43 +342,102 @@ class _VaccineDetailPageState extends State<VaccineDetailPage> {
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFB98A5E).withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: const Icon(
-                      Icons.vaccines_outlined,
-                      color: Color(0xFFB98A5E),
-                      size: 22,
+                  TextField(
+                    controller: _name,
+                    maxLength: 30,
+                    decoration: const InputDecoration(
+                      labelText: '疫苗名称',
+                      hintText: '例如：13 价肺炎',
+                      counterText: '',
                     ),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                  if (_isNew)
+                    Wrap(
+                      spacing: 8,
                       children: [
-                        Text(
-                          _record.name,
-                          style: const TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w700,
+                        for (final preset in paidVaccinePresets)
+                          ActionChip(
+                            label: Text(preset.name),
+                            onPressed: _saving
+                                ? null
+                                : () => setState(() {
+                                    _name.text = preset.name;
+                                  }),
                           ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '第 ${_record.dose} 剂',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: AppColors.subtle,
-                          ),
-                        ),
                       ],
                     ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<int>(
+                          initialValue: _dose,
+                          decoration: const InputDecoration(labelText: '剂次'),
+                          items: [
+                            for (var i = 1; i <= 6; i++)
+                              DropdownMenuItem(
+                                value: i,
+                                child: Text('第 $i 剂'),
+                              ),
+                          ],
+                          onChanged: _saving
+                              ? null
+                              : (value) {
+                                  if (value != null) {
+                                    setState(() => _dose = value);
+                                  }
+                                },
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: TextField(
+                          controller: _price,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          inputFormatters: [
+                            FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+                          ],
+                          decoration: const InputDecoration(
+                            labelText: '价格',
+                            prefixText: '¥ ',
+                            hintText: '免费可留空',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _manufacturer,
+                    maxLength: 40,
+                    decoration: const InputDecoration(
+                      labelText: '厂家 / 品牌（可选）',
+                      counterText: '',
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  SegmentedButton<VaccineCategory>(
+                    segments: const [
+                      ButtonSegment(
+                        value: VaccineCategory.free,
+                        label: Text('免费（一类）'),
+                        icon: Icon(Icons.verified_outlined),
+                      ),
+                      ButtonSegment(
+                        value: VaccineCategory.paid,
+                        label: Text('自费（二类）'),
+                        icon: Icon(Icons.payments_outlined),
+                      ),
+                    ],
+                    selected: {_category},
+                    onSelectionChanged: _saving
+                        ? null
+                        : (value) => setState(() => _category = value.first),
                   ),
                 ],
               ),
@@ -312,54 +445,56 @@ class _VaccineDetailPageState extends State<VaccineDetailPage> {
           ),
           const SectionHeader('接种安排'),
           _ScheduleField(valueMs: _scheduledAt, onTap: _pickScheduledAt),
-          const SizedBox(height: 12),
-          _ScheduleField(
-            valueMs: _administeredAt,
-            label: '实际接种日期',
-            icon: Icons.event_available_rounded,
-            onTap: _pickAdministeredAt,
-          ),
-          const SizedBox(height: 6),
-          const Text(
-            '实际接种日期与体温在「标记已接种」时生效',
-            style: TextStyle(fontSize: 11, color: AppColors.subtle),
-          ),
-          Card(
-            margin: const EdgeInsets.only(top: 16),
-            child: Column(
-              children: [
-                SwitchListTile(
-                  value: _fever,
-                  onChanged: _saving
-                      ? null
-                      : (value) => setState(() => _fever = value),
-                  secondary: const Icon(Icons.thermostat_rounded),
-                  title: const Text('发烧'),
-                  subtitle: const Text('接种后出现发热时记录体温'),
-                ),
-                if (_fever) ...[
-                  const Divider(height: 1),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                    child: TextField(
-                      controller: _temperature,
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                      inputFormatters: [
-                        FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
-                      ],
-                      decoration: const InputDecoration(
-                        labelText: '体温',
-                        suffixText: '℃',
-                        hintText: '37.0 ~ 42.0，可留空',
+          if (!_isNew) ...[
+            const SizedBox(height: 12),
+            _ScheduleField(
+              valueMs: _administeredAt,
+              label: '实际接种日期',
+              icon: Icons.event_available_rounded,
+              onTap: _pickAdministeredAt,
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              '实际接种日期与体温在「标记已接种」时生效',
+              style: TextStyle(fontSize: 11, color: AppColors.subtle),
+            ),
+            Card(
+              margin: const EdgeInsets.only(top: 16),
+              child: Column(
+                children: [
+                  SwitchListTile(
+                    value: _fever,
+                    onChanged: _saving
+                        ? null
+                        : (value) => setState(() => _fever = value),
+                    secondary: const Icon(Icons.thermostat_rounded),
+                    title: const Text('发烧'),
+                    subtitle: const Text('接种后出现发热时记录体温'),
+                  ),
+                  if (_fever) ...[
+                    const Divider(height: 1),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                      child: TextField(
+                        controller: _temperature,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        inputFormatters: [
+                          FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+                        ],
+                        decoration: const InputDecoration(
+                          labelText: '体温',
+                          suffixText: '℃',
+                          hintText: '37.0 ~ 42.0，可留空',
+                        ),
                       ),
                     ),
-                  ),
+                  ],
                 ],
-              ],
+              ),
             ),
-          ),
+          ],
           const SizedBox(height: 16),
           TextField(
             controller: _note,
@@ -373,30 +508,32 @@ class _VaccineDetailPageState extends State<VaccineDetailPage> {
           const SizedBox(height: 24),
           FilledButton(
             onPressed: _saving ? null : _save,
-            child: const Text('保存修改'),
+            child: Text(_isNew ? '保存待办' : '保存修改'),
           ),
-          if (!_isDone) ...[
+          if (!_isNew && !_isDone) ...[
             const SizedBox(height: 10),
             FilledButton.tonal(
               onPressed: _saving ? null : _markDone,
               child: const Text('标记已接种'),
             ),
           ],
-          if (_record.status == CareTaskStatus.pending) ...[
+          if (!_isNew && record!.status == CareTaskStatus.pending) ...[
             const SizedBox(height: 10),
             OutlinedButton(
               onPressed: _saving ? null : _skip,
               child: const Text('跳过'),
             ),
           ],
-          const SizedBox(height: 6),
-          TextButton(
-            onPressed: _saving ? null : _delete,
-            style: TextButton.styleFrom(
-              foregroundColor: Theme.of(context).colorScheme.error,
+          if (!_isNew) ...[
+            const SizedBox(height: 6),
+            TextButton(
+              onPressed: _saving ? null : _delete,
+              style: TextButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.error,
+              ),
+              child: const Text('删除待办'),
             ),
-            child: const Text('删除待办'),
-          ),
+          ],
         ],
       ),
     );

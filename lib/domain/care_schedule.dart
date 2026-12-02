@@ -19,11 +19,13 @@ class VaccineDraft {
     required this.name,
     required this.dose,
     required this.scheduledAt,
+    this.category = VaccineCategory.free,
   });
 
   final String name;
   final int dose;
   final int scheduledAt;
+  final VaccineCategory category;
 }
 
 /// 按自然月推进日期；目标月没有该日时取该月最后一天。
@@ -173,6 +175,20 @@ const List<({int months, String name, int dose})> _vaccineNodes = [
   (months: 48, name: '脊灰', dose: 4),
   (months: 72, name: '白破', dose: 1),
   (months: 72, name: 'A+C 流脑', dose: 2),
+];
+
+/// 常见自费（二类）疫苗预设，供手动新增时快速填入名称与建议剂次。
+/// 价格与厂家因地区和品牌差异较大，由用户按实际填写。
+const List<({String name, int doses})> paidVaccinePresets = [
+  (name: '13 价肺炎', doses: 4),
+  (name: '五联疫苗', doses: 4),
+  (name: '轮状病毒', doses: 3),
+  (name: 'EV71 手足口', doses: 2),
+  (name: '水痘', doses: 2),
+  (name: '流感', doses: 1),
+  (name: 'HIB', doses: 4),
+  (name: '23 价肺炎', doses: 1),
+  (name: '甲肝灭活', doses: 2),
 ];
 
 /// 生成默认一类疫苗计划草稿，计划时间为对应日期 09:00。

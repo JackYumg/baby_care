@@ -19,6 +19,8 @@ class CareTaskItem {
     required this.title,
     required this.scheduledAt,
     required this.status,
+    this.category,
+    this.price = 0,
     this.checkup,
     this.vaccine,
   });
@@ -28,6 +30,12 @@ class CareTaskItem {
   final String title;
   final int scheduledAt;
   final CareTaskStatus status;
+
+  /// 疫苗类别，儿保待办为空。
+  final VaccineCategory? category;
+
+  /// 疫苗单针价格（元），儿保为 0。
+  final double price;
   final CheckupPlan? checkup;
   final VaccineRecord? vaccine;
 
@@ -50,6 +58,17 @@ class CareTaskItem {
         return '';
     }
   }
+
+  /// 「免费」或「自费 ¥金额」，仅疫苗有值。
+  String get categoryLabel {
+    if (!isVaccine) return '';
+    if (category != VaccineCategory.paid) return '免费';
+    if (price <= 0) return '自费';
+    final amount = price == price.roundToDouble()
+        ? price.toStringAsFixed(0)
+        : price.toStringAsFixed(2);
+    return '自费 ¥$amount';
+  }
 }
 
 /// 合并当前宝宝的儿保与疫苗，按计划时间升序。
@@ -71,6 +90,8 @@ List<CareTaskItem> buildCareTaskItems(AppState state) {
         title: '${record.name} · 第 ${record.dose} 剂',
         scheduledAt: record.scheduledAt,
         status: record.status,
+        category: record.category,
+        price: record.price,
         vaccine: record,
       ),
   ];
@@ -166,11 +187,13 @@ class _TasksPageState extends State<TasksPage> {
     ),
   );
 
-  Future<void> _openVaccine(VaccineRecord record) => Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      builder: (_) => VaccineDetailPage(state: widget.state, record: record),
-    ),
-  );
+  Future<void> _openVaccine(VaccineRecord? record) =>
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) =>
+              VaccineDetailPage(state: widget.state, record: record),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -199,6 +222,11 @@ class _TasksPageState extends State<TasksPage> {
             tooltip: '新增儿保',
             onPressed: () => _openCheckup(null),
             icon: const Icon(Icons.add_rounded),
+          ),
+          IconButton(
+            tooltip: '新增疫苗',
+            onPressed: () => _openVaccine(null),
+            icon: const Icon(Icons.vaccines_outlined),
           ),
           const SizedBox(width: 8),
         ],
@@ -352,7 +380,9 @@ class _TaskTile extends StatelessWidget {
         style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
       ),
       subtitle: Text(
-        careTaskDateText(item.scheduledAt),
+        item.isVaccine
+            ? '${careTaskDateText(item.scheduledAt)} · ${item.categoryLabel}'
+            : careTaskDateText(item.scheduledAt),
         style: const TextStyle(fontSize: 12, color: AppColors.subtle),
       ),
       trailing: Text(

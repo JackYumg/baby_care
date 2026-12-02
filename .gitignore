@@ -58,3 +58,5 @@ key.properties
 .gitignore
 docs/
 tool/
+test/
+android/build/

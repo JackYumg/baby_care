@@ -115,14 +115,14 @@ void main() {
     if (await tempDir.exists()) await tempDir.delete(recursive: true);
   });
 
-  test('v2 升级到 v3：旧数据保留、新列与新表可用', () async {
+  test('v2 升级到 v4：旧数据保留、新列与新表可用', () async {
     final db = await AppDatabase.open(
       filePath: dbPath,
       factory: databaseFactoryFfi,
     );
     addTearDown(db.close);
 
-    expect((await db.getVersion()), 3);
+    expect((await db.getVersion()), 4);
 
     final feeding = (await db.query('feeding_records')).single;
     expect(feeding['note'], '旧喂奶');

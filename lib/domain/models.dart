@@ -468,6 +468,9 @@ class CheckupPlan {
   );
 }
 
+/// 疫苗类别：一类为国家免疫规划免费疫苗，二类为自费疫苗。
+enum VaccineCategory { free, paid }
+
 class VaccineRecord {
   const VaccineRecord({
     required this.id,
@@ -477,6 +480,9 @@ class VaccineRecord {
     required this.createdAt,
     required this.updatedAt,
     this.dose = 1,
+    this.category = VaccineCategory.free,
+    this.price = 0,
+    this.manufacturer = '',
     this.status = CareTaskStatus.pending,
     this.administeredAt,
     this.fever = false,
@@ -488,6 +494,13 @@ class VaccineRecord {
   final String babyId;
   final String name;
   final int dose;
+  final VaccineCategory category;
+
+  /// 单针费用（元），一类免费疫苗为 0。
+  final double price;
+
+  /// 厂家或品牌，未填写时为空字符串。
+  final String manufacturer;
   final int scheduledAt;
   final CareTaskStatus status;
   final int? administeredAt;
@@ -502,6 +515,9 @@ class VaccineRecord {
     'baby_id': babyId,
     'name': name,
     'dose': dose,
+    'category': category.name,
+    'price': price,
+    'manufacturer': manufacturer,
     'scheduled_at': scheduledAt,
     'status': status.name,
     'administered_at': administeredAt,
@@ -517,6 +533,12 @@ class VaccineRecord {
     babyId: map['baby_id']! as String,
     name: map['name']! as String,
     dose: (map['dose'] as int?) ?? 1,
+    category: VaccineCategory.values.firstWhere(
+      (e) => e.name == map['category'],
+      orElse: () => VaccineCategory.free,
+    ),
+    price: (map['price'] as num?)?.toDouble() ?? 0,
+    manufacturer: (map['manufacturer'] as String?) ?? '',
     scheduledAt: map['scheduled_at']! as int,
     status: CareTaskStatus.values.firstWhere(
       (e) => e.name == map['status'],
@@ -533,6 +555,9 @@ class VaccineRecord {
   VaccineRecord copyWith({
     String? name,
     int? dose,
+    VaccineCategory? category,
+    double? price,
+    String? manufacturer,
     int? scheduledAt,
     CareTaskStatus? status,
     int? administeredAt,
@@ -544,6 +569,9 @@ class VaccineRecord {
     babyId: babyId,
     name: name ?? this.name,
     dose: dose ?? this.dose,
+    category: category ?? this.category,
+    price: price ?? this.price,
+    manufacturer: manufacturer ?? this.manufacturer,
     scheduledAt: scheduledAt ?? this.scheduledAt,
     status: status ?? this.status,
     administeredAt: administeredAt ?? this.administeredAt,

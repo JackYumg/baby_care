@@ -108,8 +108,36 @@ class _SettingsPageState extends State<SettingsPage> {
                     if (mounted) setState(() {});
                   },
                   secondary: const Icon(Icons.alarm_rounded),
-                  title: const Text('到点闹钟提醒'),
-                  subtitle: const Text('按奶量估算下次喂奶时间，到点发送通知'),
+                  title: const Text('喂奶闹钟'),
+                  subtitle: const Text('按奶量与亲喂时长估算下次喂奶时间'),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.snooze_rounded),
+                  title: const Text('提前提醒'),
+                  subtitle: const Text('在预估喂奶时间前多久响铃'),
+                  trailing: DropdownButton<int>(
+                    value: widget.state.feedRemindAdvanceMinutes,
+                    underline: const SizedBox.shrink(),
+                    items: [
+                      for (final minutes in AppState.feedRemindAdvanceOptions)
+                        DropdownMenuItem(
+                          value: minutes,
+                          child: Text(
+                            minutes == 0 ? '不提前' : '$minutes 分钟',
+                          ),
+                        ),
+                    ],
+                    onChanged: widget.state.feedReminderEnabled
+                        ? (value) async {
+                            if (value == null) return;
+                            await widget.state.setFeedRemindAdvanceMinutes(
+                              value,
+                            );
+                            if (mounted) setState(() {});
+                          }
+                        : null,
+                  ),
                 ),
                 const Divider(height: 1),
                 SwitchListTile(

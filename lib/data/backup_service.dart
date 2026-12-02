@@ -6,7 +6,7 @@ import '../platform/image_store.dart';
 
 /// 备份文件格式标识与版本。
 const String kBackupFormat = 'yuying-backup';
-const int kBackupVersion = 2;
+const int kBackupVersion = 3;
 const int kMaxBackupBytes = 60 * 1024 * 1024;
 
 const Set<String> _careStatuses = {'pending', 'done', 'skipped'};
@@ -418,6 +418,27 @@ class BackupService {
       final dose = vaccine['dose'];
       if (dose is! int || dose <= 0) {
         throw BackupException('疫苗剂次必须为正整数');
+      }
+      // v2 及更早的备份没有类别、价格与厂家，导入时补默认值。
+      final category = vaccine['category'];
+      if (category == null) {
+        vaccine['category'] = 'free';
+      } else if (category != 'free' && category != 'paid') {
+        throw BackupException('疫苗类别无效');
+      }
+      final price = vaccine['price'];
+      if (price == null) {
+        vaccine['price'] = 0;
+      } else if (price is! num || price < 0) {
+        throw BackupException('疫苗价格无效');
+      } else {
+        vaccine['price'] = price.toDouble();
+      }
+      final manufacturer = vaccine['manufacturer'];
+      if (manufacturer == null) {
+        vaccine['manufacturer'] = '';
+      } else if (manufacturer is! String) {
+        throw BackupException('疫苗厂家无效');
       }
       final fever = vaccine['fever'];
       if (fever == null) {

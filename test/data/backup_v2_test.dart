@@ -107,7 +107,7 @@ void main() {
     final backup = service();
     final json = await backup.exportJson(nowMs: 6000);
     final root = jsonDecode(json) as Map<String, Object?>;
-    expect(root['version'], 2);
+    expect(root['version'], 3);
     expect(root['growth_records'], hasLength(1));
     expect(root['checkup_plans'], hasLength(1));
     expect(root['vaccine_records'], hasLength(1));

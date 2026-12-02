@@ -44,6 +44,9 @@ class _FeedingSheetState extends State<FeedingSheet>
   bool _remindEnabled = true;
   bool _remindManual = false;
   int? _remindAt;
+  bool _directRemindEnabled = true;
+  bool _directRemindManual = false;
+  int? _directRemindAt;
 
   AppState get state => widget.state;
 
@@ -155,6 +158,8 @@ class _FeedingSheetState extends State<FeedingSheet>
         startedAt: start,
         leftMinutes: left,
         rightMinutes: right,
+        remindEnabled: _directRemindEnabled,
+        remindAt: _directRemindManual ? _directRemindAt : null,
       );
       if (!mounted) return;
       Navigator.of(context).pop();
@@ -362,11 +367,26 @@ class _FeedingSheetState extends State<FeedingSheet>
               Text(
                 suggested == null
                     ? '按奶量估算下次喂奶时间，可点击手动调整'
-                    : '按 ${amount}ml 建议间隔约 ${formatDuration(suggested * 60)}'
+                    : '按 ${amount}ml 建议间隔约 ${formatDuration(suggested * 60)}，'
+                          '${_advanceText()}'
                           '${_remindManual ? '，已手动调整' : ''}',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: AppColors.subtle,
                 ),
+              ),
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final minutes in kRemindQuickMinutes)
+                    ActionChip(
+                      label: Text('${minutes ~/ 60} 小时后'),
+                      onPressed: () => setState(() {
+                        _remindAt = _timeMs + minutes * 60 * 1000;
+                        _remindManual = true;
+                      }),
+                    ),
+                ],
               ),
               if (_remindManual)
                 Align(
@@ -384,6 +404,133 @@ class _FeedingSheetState extends State<FeedingSheet>
         ),
       ),
     );
+  }
+
+  Future<void> _pickDirectRemindTime(int initialMs) async {
+    final picked = await pickStatDateTime(
+      context,
+      initialMs: initialMs,
+      lastDate: DateTime.now().add(const Duration(days: 2)),
+    );
+    if (picked == null) return;
+    setState(() {
+      _directRemindAt = picked;
+      _directRemindManual = true;
+    });
+  }
+
+  /// 亲喂的提醒卡片：按本次时长估算，支持快捷时间与手动调整。
+  Widget _buildDirectReminderCard({
+    required int baseEndMs,
+    required int totalMinutes,
+  }) {
+    final theme = Theme.of(context);
+    final estimate = estimateDirectRemindMinutes(totalMinutes);
+    final remindMs = _directRemindManual && _directRemindAt != null
+        ? _directRemindAt!
+        : baseEndMs + estimate * 60 * 1000;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(
+                  Icons.alarm_rounded,
+                  size: 20,
+                  color: AppColors.green,
+                ),
+                const SizedBox(width: 8),
+                const Text(
+                  '下次喂奶提醒',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                const Spacer(),
+                Switch(
+                  value: _directRemindEnabled,
+                  onChanged: (value) =>
+                      setState(() => _directRemindEnabled = value),
+                ),
+              ],
+            ),
+            if (_directRemindEnabled) ...[
+              InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => _pickDirectRemindTime(remindMs),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Row(
+                    children: [
+                      Text(
+                        '提醒时间',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: AppColors.subtle,
+                        ),
+                      ),
+                      const Spacer(),
+                      Text(
+                        _remindLabel(remindMs),
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      const Icon(
+                        Icons.edit_rounded,
+                        size: 16,
+                        color: AppColors.subtle,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final minutes in kRemindQuickMinutes)
+                    ActionChip(
+                      label: Text('${minutes ~/ 60} 小时后'),
+                      onPressed: () => setState(() {
+                        _directRemindAt = baseEndMs + minutes * 60 * 1000;
+                        _directRemindManual = true;
+                      }),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                _directRemindManual
+                    ? '已手动调整，${_advanceText()}'
+                    : totalMinutes > 0
+                    ? '按亲喂 $totalMinutes 分钟建议间隔约 ${formatDuration(estimate * 60)}，${_advanceText()}'
+                    : '填写时长后自动估算',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: AppColors.subtle,
+                ),
+              ),
+              if (_directRemindManual)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: () => setState(() {
+                      _directRemindManual = false;
+                      _directRemindAt = null;
+                    }),
+                    child: const Text('恢复建议时间'),
+                  ),
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _advanceText() {
+    final advance = state.feedRemindAdvanceMinutes;
+    return advance == 0 ? '到点响铃' : '提前 $advance 分钟响铃';
   }
 
   String _remindLabel(int ms) {
@@ -421,6 +568,9 @@ class _FeedingSheetState extends State<FeedingSheet>
             onPressed: () => setState(() {
               _showManual = true;
               _manualStart = DateTime.now().millisecondsSinceEpoch;
+              _directRemindEnabled = true;
+              _directRemindManual = false;
+              _directRemindAt = null;
             }),
             child: const Text('手动补录亲喂'),
           ),
@@ -513,11 +663,22 @@ class _FeedingSheetState extends State<FeedingSheet>
             icon: const Icon(Icons.pause_rounded),
             label: const Text('暂停'),
           ),
+        const SizedBox(height: 12),
+        _buildDirectReminderCard(
+          baseEndMs: state.nowMs,
+          totalMinutes:
+              (state.activeSideSeconds(BreastSide.left) +
+                  state.activeSideSeconds(BreastSide.right)) ~/
+              60,
+        ),
         const SizedBox(height: 10),
         FilledButton.icon(
           onPressed: () async {
             try {
-              await state.finishDirectFeeding();
+              await state.finishDirectFeeding(
+                remindEnabled: _directRemindEnabled,
+                remindAt: _directRemindManual ? _directRemindAt : null,
+              );
               if (!mounted) return;
               Navigator.of(context).pop();
               showSuccessSnack(context, '亲喂记录已保存');
@@ -548,6 +709,12 @@ class _FeedingSheetState extends State<FeedingSheet>
   }
 
   Widget _buildManualForm() {
+    final leftMinutes = int.tryParse(_leftController.text.trim()) ?? 0;
+    final rightMinutes = int.tryParse(_rightController.text.trim()) ?? 0;
+    final totalMinutes = leftMinutes + rightMinutes;
+    final endMs =
+        (_manualStart ?? DateTime.now().millisecondsSinceEpoch) +
+        totalMinutes * 60 * 1000;
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
       children: [
@@ -563,6 +730,7 @@ class _FeedingSheetState extends State<FeedingSheet>
               child: TextField(
                 controller: _leftController,
                 keyboardType: TextInputType.number,
+                onChanged: (_) => setState(() {}),
                 decoration: const InputDecoration(
                   labelText: '左侧',
                   suffixText: '分钟',
@@ -574,6 +742,7 @@ class _FeedingSheetState extends State<FeedingSheet>
               child: TextField(
                 controller: _rightController,
                 keyboardType: TextInputType.number,
+                onChanged: (_) => setState(() {}),
                 decoration: const InputDecoration(
                   labelText: '右侧',
                   suffixText: '分钟',
@@ -588,6 +757,11 @@ class _FeedingSheetState extends State<FeedingSheet>
           style: Theme.of(
             context,
           ).textTheme.bodySmall?.copyWith(color: AppColors.subtle),
+        ),
+        const SizedBox(height: 12),
+        _buildDirectReminderCard(
+          baseEndMs: endMs,
+          totalMinutes: totalMinutes,
         ),
         const SizedBox(height: 20),
         FilledButton(
